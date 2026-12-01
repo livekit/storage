@@ -157,6 +157,48 @@ func TestProxyCarriesRequests(t *testing.T) {
 	}
 }
 
+// A SAS token goes on every request as its query, with no Authorization
+// header, and stays out of the locations returned, which are handed on.
+func TestAzureSASToken(t *testing.T) {
+	requests := make(chan *http.Request, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+
+	for name, token := range map[string]string{
+		"bare":             "sv=2024-11-04&sp=cw&sig=c2ln",
+		"leading question": "?sv=2024-11-04&sp=cw&sig=c2ln",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := storage.New(&storage.AzureConfig{
+				AccountName:   "account",
+				ContainerName: "container",
+				SASToken:      token,
+				Endpoint:      srv.URL + "/account/",
+			})
+			require.NoError(t, err)
+
+			file := filepath.Join(t.TempDir(), "f")
+			require.NoError(t, os.WriteFile(file, []byte("data"), 0o600))
+			location, _, err := s.UploadFile(context.Background(), "a/b.mp4", file, storage.PutOptions{})
+			require.NoError(t, err)
+			require.Equal(t, srv.URL+"/account/container/a/b.mp4", location)
+
+			r := <-requests
+			require.Equal(t, "/account/container/a/b.mp4", r.URL.Path)
+			require.Equal(t, "2024-11-04", r.URL.Query().Get("sv"))
+			require.Equal(t, "cw", r.URL.Query().Get("sp"))
+			require.Equal(t, "c2ln", r.URL.Query().Get("sig"))
+			require.Empty(t, r.Header.Get("Authorization"))
+
+			_, err = s.PresignedURL(context.Background(), "a/b.mp4", time.Hour)
+			require.Error(t, err)
+		})
+	}
+}
+
 // Only an http:// endpoint, an emulator's, drops credentials: a private one,
 // such as Private Service Connect, is still sent a token.
 func TestGCPEndpointKeepsCredentials(t *testing.T) {
