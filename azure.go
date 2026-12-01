@@ -67,7 +67,8 @@ type azureBLOBStorage struct {
 }
 
 // NewAzure signs requests with the account key, or with TokenCredential
-// where no key is set, as with a managed or workload identity.
+// where no key is set, as with a managed or workload identity, or else
+// appends the SAS token to every request.
 func NewAzure(conf *AzureConfig) (Storage, error) {
 	serviceURL := azureServiceURL(conf)
 	if _, err := url.Parse(serviceURL); err != nil {
@@ -84,6 +85,10 @@ func NewAzure(conf *AzureConfig) (Storage, error) {
 	var err error
 	if conf.AccountKey == "" && conf.TokenCredential != nil {
 		s.client, err = azblob.NewClient(serviceURL, conf.TokenCredential, &azblob.ClientOptions{ClientOptions: s.options})
+		return s, err
+	}
+	if conf.AccountKey == "" && conf.SASToken != "" {
+		s.client, err = azblob.NewClientWithNoCredential(azureSASURL(serviceURL, conf.SASToken), &azblob.ClientOptions{ClientOptions: s.options})
 		return s, err
 	}
 	if s.cred, err = azblob.NewSharedKeyCredential(conf.AccountName, conf.AccountKey); err != nil {
@@ -117,6 +122,15 @@ func azureServiceURL(conf *AzureConfig) string {
 		return conf.Endpoint
 	}
 	return fmt.Sprintf("https://%s.blob.core.windows.net/", conf.AccountName)
+}
+
+// azureSASURL is the service URL carrying the SAS token as its query, which
+// the client copies onto every request. Locations are built from the service
+// URL alone, so the token never appears in one.
+func azureSASURL(serviceURL, sasToken string) string {
+	u, _ := url.Parse(serviceURL)
+	u.RawQuery = strings.TrimPrefix(sasToken, "?")
+	return u.String()
 }
 
 // blobURL is storagePath under the service URL, path-style below an
@@ -339,9 +353,14 @@ func (s *azureBLOBStorage) DeleteObjects(ctx context.Context, storagePaths []str
 
 // PresignedURL signs with the account key unless a token credential is
 // set, in which case it signs with a user delegation key as Storage does.
+// With only a SAS token it fails: a SAS cannot sign another, and handing out
+// the configured one would grant its write access, for its whole lifetime.
 func (s *azureBLOBStorage) PresignedURL(ctx context.Context, storagePath string, expiration time.Duration) (string, error) {
 	if s.conf.TokenCredential != nil {
 		return s.presignWithUserDelegation(ctx, storagePath, expiration)
+	}
+	if s.cred == nil {
+		return "", errors.New("azure: presigned URLs need an account key or a token credential, not a SAS token")
 	}
 	// HTTPS only, as the user delegation SAS, unless the endpoint itself is
 	// plain HTTP, as an emulator's.

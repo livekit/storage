@@ -45,6 +45,9 @@ type AzureConfig struct {
 	AccountKey      string                 `yaml:"account_key,omitempty"`  // (env AZURE_STORAGE_KEY)
 	ContainerName   string                 `yaml:"container_name,omitempty"`
 	TokenCredential azcore.TokenCredential `yaml:"-"` // required for presigned url generation
+	// SASToken is a shared access signature (SAS), used when AccountKey is
+	// empty and TokenCredential is not set. It cannot sign presigned URLs.
+	SASToken string `yaml:"sas_token,omitempty"`
 	// Endpoint replaces the service URL https://<account>.blob.core.windows.net/,
 	// e.g. an emulator's http://localhost:4577/<account>/.
 	Endpoint string `yaml:"endpoint,omitempty"`
