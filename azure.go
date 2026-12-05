@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
@@ -64,10 +65,20 @@ type azureBLOBStorage struct {
 	cred       *azblob.SharedKeyCredential
 	serviceURL string
 	options    policy.ClientOptions
+	// token signs requests and user delegation keys where no account key is set.
+	token azcore.TokenCredential
 }
 
-// NewAzure signs requests with the account key, or with TokenCredential
-// where no key is set, as with a managed or workload identity.
+// newDefaultAzureCredential is replaced in tests.
+var newDefaultAzureCredential = func() (azcore.TokenCredential, error) {
+	return azidentity.NewDefaultAzureCredential(nil)
+}
+
+// NewAzure signs requests with the account key or, where no key is set, with
+// TokenCredential. Without either, it uses the host's default credential
+// (workload identity, managed identity or AZURE_* environment credentials),
+// as S3 uses the default AWS credential chain and GCP Application Default
+// Credentials.
 func NewAzure(conf *AzureConfig) (Storage, error) {
 	serviceURL := azureServiceURL(conf)
 	if _, err := url.Parse(serviceURL); err != nil {
@@ -82,8 +93,14 @@ func NewAzure(conf *AzureConfig) (Storage, error) {
 	}
 
 	var err error
-	if conf.AccountKey == "" && conf.TokenCredential != nil {
-		s.client, err = azblob.NewClient(serviceURL, conf.TokenCredential, &azblob.ClientOptions{ClientOptions: s.options})
+	s.token = conf.TokenCredential
+	if conf.AccountKey == "" {
+		if s.token == nil {
+			if s.token, err = newDefaultAzureCredential(); err != nil {
+				return nil, err
+			}
+		}
+		s.client, err = azblob.NewClient(serviceURL, s.token, &azblob.ClientOptions{ClientOptions: s.options})
 		return s, err
 	}
 	if s.cred, err = azblob.NewSharedKeyCredential(conf.AccountName, conf.AccountKey); err != nil {
@@ -161,23 +178,36 @@ func (s *azureBLOBStorage) DownloadFile(ctx context.Context, storagePath, filepa
 	})
 }
 
+const (
+	// userDelegationKeyBackdate starts the key in the past, and the SAS takes no
+	// start time, as Azure advises: a host clock ahead of Azure's would make the
+	// URL not valid yet.
+	userDelegationKeyBackdate = 15 * time.Minute
+	// maxUserDelegationExpiration keeps the key, backdate included, within
+	// Azure's seven-day limit, with margin for a host clock ahead of Azure's.
+	maxUserDelegationExpiration = 7*24*time.Hour - time.Hour
+)
+
+// userDelegationKeyTimes returns the key's start and the key's and URL's
+// expiry, shortening an expiration Azure would refuse.
+func userDelegationKeyTimes(now time.Time, expiration time.Duration) (start, expiry time.Time) {
+	return now.Add(-userDelegationKeyBackdate), now.Add(min(expiration, maxUserDelegationExpiration))
+}
+
 func (s *azureBLOBStorage) presignWithUserDelegation(ctx context.Context, storagePath string, expiration time.Duration) (string, error) {
-	if s.conf.TokenCredential == nil {
+	if s.token == nil {
 		return "", errors.New("OAuth required")
 	}
 
-	now := time.Now().UTC()
-	exp := now.Add(expiration)
+	start, exp := userDelegationKeyTimes(time.Now().UTC(), expiration)
 
-	svcClient, err := service.NewClient(s.serviceURL, s.conf.TokenCredential, &service.ClientOptions{ClientOptions: s.options})
+	svcClient, err := service.NewClient(s.serviceURL, s.token, &service.ClientOptions{ClientOptions: s.options})
 	if err != nil {
 		return "", err
 	}
 
-	// The key starts in the past and the SAS takes no start time, as Azure
-	// advises: a host clock ahead of Azure's would make the URL not valid yet.
 	udc, err := svcClient.GetUserDelegationCredential(ctx, service.KeyInfo{
-		Start:  to.Ptr(now.Add(-15 * time.Minute).Format(sas.TimeFormat)),
+		Start:  to.Ptr(start.Format(sas.TimeFormat)),
 		Expiry: to.Ptr(exp.Format(sas.TimeFormat)),
 	}, nil)
 	if err != nil {
@@ -337,10 +367,11 @@ func (s *azureBLOBStorage) DeleteObjects(ctx context.Context, storagePaths []str
 	})
 }
 
-// PresignedURL signs with the account key unless a token credential is
-// set, in which case it signs with a user delegation key as Storage does.
+// PresignedURL signs with the account key unless a token credential is set
+// or the default credential is used, in which case it signs with a user
+// delegation key, shortening expirations beyond the key's limit.
 func (s *azureBLOBStorage) PresignedURL(ctx context.Context, storagePath string, expiration time.Duration) (string, error) {
-	if s.conf.TokenCredential != nil {
+	if s.token != nil {
 		return s.presignWithUserDelegation(ctx, storagePath, expiration)
 	}
 	// HTTPS only, as the user delegation SAS, unless the endpoint itself is
