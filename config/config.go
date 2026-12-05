@@ -41,10 +41,13 @@ type AliOSSConfig struct {
 func (*AliOSSConfig) storageConfig() {}
 
 type AzureConfig struct {
-	AccountName     string                 `yaml:"account_name,omitempty"` // (env AZURE_STORAGE_ACCOUNT)
-	AccountKey      string                 `yaml:"account_key,omitempty"`  // (env AZURE_STORAGE_KEY)
-	ContainerName   string                 `yaml:"container_name,omitempty"`
-	TokenCredential azcore.TokenCredential `yaml:"-"` // required for presigned url generation
+	AccountName   string `yaml:"account_name,omitempty"` // (env AZURE_STORAGE_ACCOUNT)
+	AccountKey    string `yaml:"account_key,omitempty"`  // (env AZURE_STORAGE_KEY)
+	ContainerName string `yaml:"container_name,omitempty"`
+	// TokenCredential authenticates where AccountKey is empty, and signs presigned
+	// URLs with a user delegation key. Without either, the default Azure
+	// credential is used.
+	TokenCredential azcore.TokenCredential `yaml:"-"`
 	// Endpoint replaces the service URL https://<account>.blob.core.windows.net/,
 	// e.g. an emulator's http://localhost:4577/<account>/.
 	Endpoint string `yaml:"endpoint,omitempty"`
