@@ -491,6 +491,17 @@ func (s *s3Storage) ObjectExists(ctx context.Context, storagePath string) (bool,
 	return err == nil, err
 }
 
+func (s *s3Storage) ObjectSize(ctx context.Context, storagePath string) (int64, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.conf.Bucket),
+		Key:    aws.String(storagePath),
+	})
+	if err != nil {
+		return 0, wrapS3ObjectError(err)
+	}
+	return aws.ToInt64(out.ContentLength), nil
+}
+
 func (s *s3Storage) ListObjects(ctx context.Context, prefix string) ([]string, error) {
 	var keys []string
 	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{

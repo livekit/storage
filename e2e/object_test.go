@@ -107,8 +107,19 @@ func testObjectsWith(t *testing.T, s storage.Storage, suite objectsSuite) {
 		require.Empty(t, got)
 	})
 
+	t.Run("ObjectSize", func(t *testing.T) {
+		size, err := s.ObjectSize(ctx, small)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(payload)), size)
+		size, err = s.ObjectSize(ctx, large)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(big)), size)
+	})
+
 	t.Run("not found", func(t *testing.T) {
-		_, err := s.GetObject(ctx, missing)
+		_, err := s.ObjectSize(ctx, missing)
+		require.ErrorIs(t, err, storage.ErrNotFound)
+		_, err = s.GetObject(ctx, missing)
 		require.ErrorIs(t, err, storage.ErrNotFound)
 		_, err = s.GetObjectRange(ctx, missing, 0, 1)
 		require.ErrorIs(t, err, storage.ErrNotFound)
@@ -203,6 +214,9 @@ func testObjectsWith(t *testing.T, s storage.Storage, suite objectsSuite) {
 		got, err = s.GetObjectRange(ctx, empty, 0, 4)
 		require.NoError(t, err)
 		require.Empty(t, got)
+		size, err := s.ObjectSize(ctx, empty)
+		require.NoError(t, err)
+		require.Zero(t, size)
 
 		require.NoError(t, s.PutObject(ctx, odd, []byte("first"), storage.PutOptions{}))
 		require.NoError(t, s.PutObject(ctx, odd, []byte("second"), storage.PutOptions{}))
@@ -217,6 +231,8 @@ func testObjectsWith(t *testing.T, s storage.Storage, suite objectsSuite) {
 		exists, err := s.ObjectExists(ctx, prefix+"edge/a dir")
 		require.NoError(t, err)
 		require.False(t, exists, "a prefix is not an object")
+		_, err = s.ObjectSize(ctx, prefix+"edge/a dir")
+		require.ErrorIs(t, err, storage.ErrNotFound, "a prefix has no size")
 
 		// A prefix matches keys byte for byte, as on S3.
 		sibling := prefix + "edge/a dirt"

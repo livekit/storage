@@ -644,6 +644,21 @@ func (s *ociStorage) ObjectExists(ctx context.Context, storagePath string) (bool
 	return err == nil, err
 }
 
+func (s *ociStorage) ObjectSize(ctx context.Context, storagePath string) (int64, error) {
+	if err := s.ready(ctx); err != nil {
+		return 0, err
+	}
+	resp, err := s.client.HeadObject(ctx, objectstorage.HeadObjectRequest{
+		NamespaceName: &s.namespace,
+		BucketName:    &s.conf.Bucket,
+		ObjectName:    &storagePath,
+	})
+	if err != nil {
+		return 0, wrapOCIObjectError(err)
+	}
+	return *resp.ContentLength, nil
+}
+
 func (s *ociStorage) ListObjects(ctx context.Context, prefix string) ([]string, error) {
 	if err := s.ready(ctx); err != nil {
 		return nil, err

@@ -221,6 +221,21 @@ func (u *localUploader) ObjectExists(_ context.Context, storagePath string) (boo
 	return err == nil && !info.IsDir(), err
 }
 
+// ObjectSize reports a directory as ErrNotFound, as ObjectExists reports it
+// missing.
+func (u *localUploader) ObjectSize(_ context.Context, storagePath string) (int64, error) {
+	f, err := u.open(storagePath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 // ListObjects walks the directory the prefix names and keeps the keys that
 // start with it, as on S3: "a/" lists a's files, "a" those of a, ab and a.txt.
 // A leading "/" is dropped, as from keys. UploadObject's temporary files, in

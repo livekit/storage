@@ -56,6 +56,9 @@ type Bucket interface {
 	DownloadObject(ctx context.Context, storagePath string, w io.Writer) (int64, error)
 	// ObjectExists reports a missing object as false, not ErrNotFound.
 	ObjectExists(ctx context.Context, storagePath string) (bool, error)
+	// ObjectSize is the object's length in bytes, from its metadata without
+	// reading it.
+	ObjectSize(ctx context.Context, storagePath string) (int64, error)
 
 	// ListObjects returns every key under prefix, recursively, as full paths,
 	// in byte order.

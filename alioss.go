@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -222,6 +223,18 @@ func (s *aliOSSStorage) ObjectExists(ctx context.Context, storagePath string) (b
 		return err
 	})
 	return exists, wrapAliOSSObjectError(err)
+}
+
+func (s *aliOSSStorage) ObjectSize(ctx context.Context, storagePath string) (int64, error) {
+	var header http.Header
+	err := aliOSSRetry(ctx, func() (err error) {
+		header, err = s.bucket.GetObjectDetailedMeta(storagePath, oss.WithContext(ctx))
+		return err
+	})
+	if err != nil {
+		return 0, wrapAliOSSObjectError(err)
+	}
+	return strconv.ParseInt(header.Get("Content-Length"), 10, 64)
 }
 
 func (s *aliOSSStorage) ListObjects(ctx context.Context, prefix string) ([]string, error) {

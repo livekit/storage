@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -472,4 +473,67 @@ func selfSignedCert(t *testing.T) []byte {
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	require.NoError(t, err)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// ObjectSize reads the size from the object's metadata, a HEAD (GCS's JSON
+// metadata), without its body, and a missing object is ErrNotFound.
+func TestObjectSizeReadsMetadata(t *testing.T) {
+	for name, conf := range map[string]func(endpoint string) storage.Config{
+		"S3": func(endpoint string) storage.Config {
+			return &storage.S3Config{AccessKey: "key", Secret: "secret", Region: "us-east-1", Endpoint: endpoint, ForcePathStyle: true, Bucket: "bucket"}
+		},
+		"GCP": func(endpoint string) storage.Config {
+			return &storage.GCPConfig{Bucket: "bucket", Endpoint: endpoint}
+		},
+		"Azure": func(endpoint string) storage.Config {
+			return &storage.AzureConfig{AccountName: "acct", AccountKey: "a2V5", ContainerName: "container", Endpoint: endpoint}
+		},
+		"AliOSS": func(endpoint string) storage.Config {
+			return &storage.AliOSSConfig{AccessKey: "key", Secret: "secret", Endpoint: endpoint, Bucket: "bucket"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(objectSizeServer(t))
+			t.Cleanup(srv.Close)
+			s, err := storage.New(conf(srv.URL))
+			require.NoError(t, err)
+			ctx := context.Background()
+
+			size, err := s.ObjectSize(ctx, "dir/k")
+			require.NoError(t, err)
+			require.EqualValues(t, 11, size)
+			_, err = s.ObjectSize(ctx, "dir/missing")
+			require.ErrorIs(t, err, storage.ErrNotFound)
+		})
+	}
+}
+
+// objectSizeServer holds one object of 11 bytes, its path ending in /k: a
+// HEAD answers its length, GCS's JSON API its metadata, and any other request
+// fails the test.
+func objectSizeServer(t *testing.T) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		found := strings.HasSuffix(r.URL.Path, "/k") || strings.HasSuffix(r.URL.Path, "%2Fk")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/storage/v1/") && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			if !found {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"error":{"code":404,"message":"No such object"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"bucket":"bucket","name":"dir/k","size":"11"}`)
+		case r.Method == http.MethodHead:
+			if !found {
+				w.Header().Set("x-ms-error-code", "BlobNotFound")
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Length", "11")
+			w.Header().Set("ETag", `"etag"`)
+		default:
+			t.Errorf("ObjectSize sent %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
 }

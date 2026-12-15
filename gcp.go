@@ -329,6 +329,14 @@ func (s *gcpStorage) ObjectExists(ctx context.Context, storagePath string) (bool
 	return err == nil, wrapGCPObjectError(err)
 }
 
+func (s *gcpStorage) ObjectSize(ctx context.Context, storagePath string) (int64, error) {
+	attrs, err := s.object(storagePath).Attrs(ctx)
+	if err != nil {
+		return 0, wrapGCPObjectError(err)
+	}
+	return attrs.Size, nil
+}
+
 func (s *gcpStorage) ListObjects(ctx context.Context, prefix string) ([]string, error) {
 	q := &storage.Query{Prefix: prefix}
 	if err := q.SetAttrSelection([]string{"Name"}); err != nil {

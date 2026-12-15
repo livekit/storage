@@ -572,3 +572,26 @@ func TestOCIMultipartBodyError(t *testing.T) {
 		require.Equal(t, data, m.committed["k"])
 	})
 }
+
+// ObjectSize reads the size from a HEAD, and a missing object, whose HEAD has
+// no body, is ErrNotFound.
+func TestOCIObjectSize(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodHead, r.Method)
+		if !strings.HasSuffix(r.URL.Path, "/o/dir%2Fk") && !strings.HasSuffix(r.URL.Path, "/o/dir/k") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", "11")
+	}))
+	t.Cleanup(srv.Close)
+	s, err := NewOCI(ociTestConfig(t, srv.URL))
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	size, err := s.ObjectSize(ctx, "dir/k")
+	require.NoError(t, err)
+	require.EqualValues(t, 11, size)
+	_, err = s.ObjectSize(ctx, "dir/missing")
+	require.ErrorIs(t, err, ErrNotFound)
+}

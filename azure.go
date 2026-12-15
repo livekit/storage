@@ -292,6 +292,20 @@ func (s *azureBLOBStorage) ObjectExists(ctx context.Context, storagePath string)
 	return !azureFolder(props.Metadata), nil
 }
 
+// ObjectSize reports a hierarchical namespace's directory as ErrNotFound, as
+// ObjectExists reports it missing.
+func (s *azureBLOBStorage) ObjectSize(ctx context.Context, storagePath string) (int64, error) {
+	blobClient := s.client.ServiceClient().NewContainerClient(s.conf.ContainerName).NewBlobClient(storagePath)
+	props, err := blobClient.GetProperties(ctx, nil)
+	if err != nil {
+		return 0, wrapAzureObjectError(err)
+	}
+	if azureFolder(props.Metadata) {
+		return 0, fmt.Errorf("%w: %s is a directory", ErrNotFound, storagePath)
+	}
+	return *props.ContentLength, nil
+}
+
 // azureFolder reports the metadata a hierarchical namespace gives its
 // directories. Metadata keys come back in any case.
 func azureFolder(metadata map[string]*string) bool {
